@@ -30,6 +30,7 @@ export function ChatPage() {
   ])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
+  const [allowExternalProcessing, setAllowExternalProcessing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function submitQuestion(question: string) {
@@ -48,7 +49,11 @@ export function ChatPage() {
     setSending(true)
 
     try {
-      const response = await sendChatMessage(trimmed, sessionId)
+      const response = await sendChatMessage(
+        trimmed,
+        sessionId,
+        allowExternalProcessing,
+      )
       setSessionId(response.sessionId)
       const assistantMsg: ChatMessage = {
         id: `ai-${Date.now()}`,
@@ -148,6 +153,24 @@ export function ChatPage() {
               <span>{error}</span>
             </div>
           ) : null}
+
+          <label className="mb-3 flex items-start gap-2 text-xs leading-relaxed text-ink-muted">
+            <input
+              type="checkbox"
+              checked={allowExternalProcessing}
+              onChange={(event) =>
+                setAllowExternalProcessing(event.target.checked)
+              }
+              className="mt-0.5 h-4 w-4 shrink-0 rounded border-border text-brand-green focus:ring-sky-accent"
+            />
+            <span>
+              Allow external AI processing. If enabled and configured, your
+              message, recent chat history, dietary preferences, allergies, and
+              goals will be sent to the provider (OpenAI by default). The
+              provider&apos;s privacy and retention terms apply. Leave
+              unchecked for local reference-based replies.
+            </span>
+          </label>
 
           <form onSubmit={handleSubmit} className="flex gap-2.5">
             <input

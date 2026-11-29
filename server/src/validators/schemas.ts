@@ -104,4 +104,5 @@ export const renameReportSchema = z.object({
 export const chatSchema = z.object({
   sessionId: z.string().trim().min(1).optional(),
   message: z.string().trim().min(1).max(800),
+  allowExternalProcessing: z.boolean().default(false),
 })
