@@ -47,6 +47,7 @@ export async function sendChatMessage(
           healthGoals: profile?.healthGoals ?? [],
         },
         history,
+        allowExternalProcessing: parsed.allowExternalProcessing,
       })
     } catch {
       throw new AppError(
