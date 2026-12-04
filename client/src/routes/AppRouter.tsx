@@ -4,6 +4,7 @@ import { DashboardLayout } from '../layouts/DashboardLayout'
 import { AuthPage } from '../pages/AuthPage'
 import { ChatPage } from '../pages/ChatPage'
 import { DashboardPage } from '../pages/DashboardPage'
+import { GoogleCallbackPage } from '../pages/GoogleCallbackPage'
 import { LandingPage } from '../pages/LandingPage'
 import { NutriScanPage } from '../pages/NutriScanPage'
 import { ProfilePage } from '../pages/ProfilePage'
@@ -21,6 +22,7 @@ export function AppRouter() {
             <Route path="/login" element={<AuthPage />} />
             <Route path="/register" element={<AuthPage />} />
           </Route>
+          <Route path="/auth/google/callback" element={<GoogleCallbackPage />} />
 
           <Route element={<ProtectedRoute />}>
             <Route element={<DashboardLayout />}>

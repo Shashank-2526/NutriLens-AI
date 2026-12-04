@@ -21,6 +21,12 @@ export const env = {
       : 'dev_only_secret_change_before_production_32chars'),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? '7d',
   corsOrigins: parseCorsOrigins(process.env.CORS_ORIGINS),
+  clientAppUrl: process.env.CLIENT_APP_URL ?? 'http://localhost:5173',
+  googleClientId: process.env.GOOGLE_CLIENT_ID ?? '',
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET ?? '',
+  googleRedirectUri:
+    process.env.GOOGLE_REDIRECT_URI ??
+    'http://localhost:5000/api/auth/google/callback',
   aiServiceUrl: process.env.AI_SERVICE_URL ?? 'http://127.0.0.1:8000',
   aiServiceTimeoutMs: Number(process.env.AI_SERVICE_TIMEOUT_MS ?? 20000),
 }

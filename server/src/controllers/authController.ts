@@ -1,4 +1,6 @@
+import axios from 'axios'
 import bcrypt from 'bcrypt'
+import crypto from 'crypto'
 import type { NextFunction, Request, Response } from 'express'
 import jwt, { type SignOptions } from 'jsonwebtoken'
 import { env } from '../config/env.js'
@@ -40,6 +42,7 @@ export async function register(
       name: parsed.name,
       email: normalizedEmail,
       passwordHash,
+      authProvider: 'local',
     })
 
     await HealthProfileModel.create({ userId: user._id })
@@ -77,6 +80,14 @@ export async function login(
       throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.')
     }
 
+    if (!user.passwordHash) {
+      throw new AppError(
+        400,
+        'GOOGLE_ACCOUNT_ONLY',
+        'This account uses Google Sign-In. Please click "Continue with Google".',
+      )
+    }
+
     const matches = await bcrypt.compare(parsed.password, user.passwordHash)
     if (!matches) {
       throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.')
@@ -96,5 +107,154 @@ export async function login(
     })
   } catch (err) {
     next(err)
+  }
+}
+
+export function googleAuthStart(req: Request, res: Response): void {
+  if (!env.googleClientId || !env.googleClientSecret) {
+    res.redirect(
+      `${env.clientAppUrl}/login?oauth_error=${encodeURIComponent(
+        'Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in server/.env to complete Google Sign-In.',
+      )}`,
+    )
+    return
+  }
+
+  const redirectTo =
+    typeof req.query.redirect === 'string' && req.query.redirect.startsWith('/')
+      ? req.query.redirect
+      : '/dashboard'
+
+  const stateToken = jwt.sign(
+    { nonce: crypto.randomBytes(16).toString('hex'), redirectTo },
+    env.jwtSecret,
+    { expiresIn: '10m' },
+  )
+
+  const params = new URLSearchParams({
+    client_id: env.googleClientId,
+    redirect_uri: env.googleRedirectUri,
+    response_type: 'code',
+    scope: 'openid email profile',
+    access_type: 'offline',
+    prompt: 'select_account',
+    state: stateToken,
+  })
+
+  res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`)
+}
+
+export async function googleAuthCallback(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  const errorRedirect = (msg: string) => {
+    res.redirect(`${env.clientAppUrl}/login?oauth_error=${encodeURIComponent(msg)}`)
+  }
+
+  try {
+    if (req.query.error) {
+      errorRedirect(`Google Sign-In cancelled: ${String(req.query.error)}`)
+      return
+    }
+
+    const code = typeof req.query.code === 'string' ? req.query.code : ''
+    const state = typeof req.query.state === 'string' ? req.query.state : ''
+
+    if (!code || !state) {
+      errorRedirect('Missing authorization code or state from Google.')
+      return
+    }
+
+    let redirectTo = '/dashboard'
+    try {
+      const decodedState = jwt.verify(state, env.jwtSecret) as {
+        redirectTo?: string
+      }
+      if (decodedState.redirectTo && decodedState.redirectTo.startsWith('/')) {
+        redirectTo = decodedState.redirectTo
+      }
+    } catch {
+      errorRedirect('Invalid or expired Google OAuth state. Please try again.')
+      return
+    }
+
+    const tokenRes = await axios.post<{ access_token: string }>(
+      'https://oauth2.googleapis.com/token',
+      new URLSearchParams({
+        code,
+        client_id: env.googleClientId,
+        client_secret: env.googleClientSecret,
+        redirect_uri: env.googleRedirectUri,
+        grant_type: 'authorization_code',
+      }).toString(),
+      {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        timeout: 15000,
+      },
+    )
+
+    const accessToken = tokenRes.data.access_token
+    if (!accessToken) {
+      errorRedirect('Failed to retrieve access token from Google.')
+      return
+    }
+
+    const profileRes = await axios.get<{
+      sub: string
+      email: string
+      email_verified?: boolean
+      name?: string
+      picture?: string
+    }>('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      timeout: 15000,
+    })
+
+    const googleUser = profileRes.data
+    if (!googleUser.email || !googleUser.sub) {
+      errorRedirect('Google account did not return a valid email address.')
+      return
+    }
+
+    const normalizedEmail = googleUser.email.toLowerCase()
+    let user = await UserModel.findOne({
+      $or: [{ googleId: googleUser.sub }, { email: normalizedEmail }],
+    })
+
+    if (!user) {
+      user = await UserModel.create({
+        name: (googleUser.name || normalizedEmail.split('@')[0]).slice(0, 100),
+        email: normalizedEmail,
+        googleId: googleUser.sub,
+        authProvider: 'google',
+        avatarUrl: googleUser.picture,
+      })
+      await HealthProfileModel.create({ userId: user._id })
+    } else if (!user.googleId) {
+      user.googleId = googleUser.sub
+      if (!user.avatarUrl && googleUser.picture) {
+        user.avatarUrl = googleUser.picture
+      }
+      await user.save()
+    }
+
+    const jwtToken = signAccessToken(user.id, user.email)
+    const userPayload = JSON.stringify({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+    })
+
+    const hashParams = new URLSearchParams({
+      token: jwtToken,
+      user: userPayload,
+      redirect: redirectTo,
+    })
+
+    res.redirect(`${env.clientAppUrl}/auth/google/callback#${hashParams.toString()}`)
+  } catch (err) {
+    console.error('[Google OAuth Callback Error]', err)
+    errorRedirect('Google Sign-In failed. Please try again.')
   }
 }

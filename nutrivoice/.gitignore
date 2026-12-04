@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Uploads & Generated Data
+uploads/
+backend/uploads/
+data-processing/datasets/*.csv
+data-processing/datasets/*.zip
+data-processing/processed/*.faiss
+data-processing/processed/*.pkl
+
+# Build Outputs
+frontend/dist/
+frontend/build/
+coverage/
+
+# Logs & OS
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

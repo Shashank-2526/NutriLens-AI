@@ -1,6 +1,11 @@
 import { Router } from 'express'
 import rateLimit from 'express-rate-limit'
-import { login, register } from '../controllers/authController.js'
+import {
+  googleAuthCallback,
+  googleAuthStart,
+  login,
+  register,
+} from '../controllers/authController.js'
 import { sendChatMessage } from '../controllers/chatController.js'
 import {
   compareScans,
@@ -68,6 +73,8 @@ apiRouter.get('/health', (_req, res) => {
 
 apiRouter.post('/auth/register', authLimiter, register)
 apiRouter.post('/auth/login', authLimiter, login)
+apiRouter.get('/auth/google', authLimiter, googleAuthStart)
+apiRouter.get('/auth/google/callback', googleAuthCallback)
 
 apiRouter.get('/profile', requireAuth, getProfile)
 apiRouter.put('/profile', requireAuth, updateProfile)

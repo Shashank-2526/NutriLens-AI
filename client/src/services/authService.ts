@@ -77,6 +77,16 @@ export function clearStoredSession() {
   sessionStorage.removeItem(AUTH_SESSION_KEY)
 }
 
+export function saveOAuthSession(user: AuthUser, token: string): AuthResult {
+  const result: AuthResult = {
+    user,
+    token,
+    isMock: false,
+  }
+  saveSession(result)
+  return result
+}
+
 export async function registerUser(
   payload: RegisterPayload,
 ): Promise<AuthResult> {

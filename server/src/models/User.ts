@@ -3,7 +3,10 @@ import mongoose, { Schema, type Document } from 'mongoose'
 export interface IUser extends Document {
   name: string
   email: string
-  passwordHash: string
+  passwordHash?: string
+  googleId?: string
+  authProvider: 'local' | 'google'
+  avatarUrl?: string
   createdAt: Date
   updatedAt: Date
 }
@@ -19,7 +22,10 @@ const userSchema = new Schema<IUser>(
       trim: true,
       index: true,
     },
-    passwordHash: { type: String, required: true, select: false },
+    passwordHash: { type: String, required: false, select: false },
+    googleId: { type: String, unique: true, sparse: true, index: true },
+    authProvider: { type: String, enum: ['local', 'google'], default: 'local' },
+    avatarUrl: { type: String },
   },
   { timestamps: true },
 )
