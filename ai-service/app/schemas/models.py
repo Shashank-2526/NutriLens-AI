@@ -82,6 +82,7 @@ class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=800)
     userContext: ChatUserContext = Field(default_factory=ChatUserContext)
     history: list[ChatHistoryItem] = Field(default_factory=list)
+    allowExternalProcessing: bool = False
 
 
 class ChatSourceItem(BaseModel):

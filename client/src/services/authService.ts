@@ -5,22 +5,27 @@ import type {
   LoginPayload,
   RegisterPayload,
 } from '../types/api'
+import {
+  createMockPasswordCredential,
+  isMockApiEnabled,
+  sanitizeMockUsers,
+  type StoredMockUser,
+  verifyMockPassword,
+} from '../utils/mockAuthSecurity'
 import { apiClient, getApiErrorMessage } from './apiClient'
 
 const MOCK_USERS_KEY = 'nutrilens_mock_users'
 const AUTH_SESSION_KEY = 'nutrilens_auth_session'
+const DEMO_EMAIL = 'demo@nutrilens.ai'
+const DEMO_PASSWORD = 'Password123'
 
 /**
- * Set VITE_USE_MOCK_API=false in client/.env to talk directly to the Node.js Express API.
+ * Mock mode requires VITE_USE_MOCK_API=true and is disabled in production builds.
  */
-export const IS_MOCK_API = import.meta.env.VITE_USE_MOCK_API !== 'false'
-
-interface StoredMockUser {
-  id: string
-  name: string
-  email: string
-  password: string
-}
+export const IS_MOCK_API = isMockApiEnabled(
+  import.meta.env.MODE,
+  import.meta.env.VITE_USE_MOCK_API,
+)
 
 interface StoredSession {
   user: AuthUser
@@ -43,13 +48,15 @@ function isBackendUnreachable(error: unknown): boolean {
 function readMockUsers(): StoredMockUser[] {
   try {
     const raw = sessionStorage.getItem(MOCK_USERS_KEY)
-    if (!raw) return [DEFAULT_DEMO_USER]
-    const parsed = JSON.parse(raw) as StoredMockUser[]
-    return Array.isArray(parsed) && parsed.length > 0
-      ? parsed
-      : [DEFAULT_DEMO_USER]
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    const users = sanitizeMockUsers(parsed)
+    if (JSON.stringify(parsed) !== JSON.stringify(users)) {
+      writeMockUsers(users)
+    }
+    return users
   } catch {
-    return [DEFAULT_DEMO_USER]
+    return []
   }
 }
 
@@ -101,15 +108,19 @@ export async function registerUser(
     const normalizedEmail = payload.email.trim().toLowerCase()
     const users = readMockUsers()
 
-    if (users.some((u) => u.email === normalizedEmail)) {
+    if (
+      normalizedEmail === DEMO_EMAIL ||
+      users.some((u) => u.email === normalizedEmail)
+    ) {
       throw new Error('An account with this email already exists.')
     }
 
+    const credential = await createMockPasswordCredential(payload.password)
     const newUser: StoredMockUser = {
       id: `mock-user-${Date.now()}`,
       name: payload.name.trim(),
       email: normalizedEmail,
-      password: payload.password,
+      ...credential,
     }
 
     writeMockUsers([...users, newUser])
@@ -161,18 +172,23 @@ export async function loginUser(payload: LoginPayload): Promise<AuthResult> {
     await new Promise((resolve) => setTimeout(resolve, 250))
     const normalizedEmail = payload.email.trim().toLowerCase()
     const users = readMockUsers()
-    const match = users.find(
-      (u) => u.email === normalizedEmail && u.password === payload.password,
-    )
+    const match = users.find((u) => u.email === normalizedEmail)
+    const validPassword = match
+      ? await verifyMockPassword(
+          payload.password,
+          match.passwordSalt,
+          match.passwordHash,
+        )
+      : normalizedEmail === DEMO_EMAIL && payload.password === DEMO_PASSWORD
 
-    if (!match) {
+    if (!validPassword) {
       throw new Error('Invalid email or password.')
     }
 
     const publicUser: AuthUser = {
-      id: match.id,
-      name: match.name,
-      email: match.email,
+      id: match?.id ?? 'mock-user-demo-1',
+      name: match?.name ?? 'Aarav Sharma',
+      email: match?.email ?? DEMO_EMAIL,
     }
     saveSession({ user: publicUser, token: null, isMock: true })
     return { user: publicUser, token: null, isMock: true }

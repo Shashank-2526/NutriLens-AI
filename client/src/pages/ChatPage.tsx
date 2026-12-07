@@ -70,6 +70,10 @@ export function ChatPage() {
       content: `Hi ${firstName}! I’m Nutri powered by Ollama & NutriVoice. Ask me by voice, text, or live camera photo—and I’ll reply and speak in English, हिंदी, or ಕನ್ನಡ.`,
     },
   ])
+  const [input, setInput] = useState('')
+  const [sending, setSending] = useState(false)
+  const [allowExternalProcessing, setAllowExternalProcessing] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -275,6 +279,21 @@ export function ChatPage() {
       setListening(false)
       if (transcript.trim()) {
         void submitPrompt(transcript, true)
+
+    try {
+      const response = await sendChatMessage(
+        trimmed,
+        sessionId,
+        allowExternalProcessing,
+      )
+      setSessionId(response.sessionId)
+      const assistantMsg: ChatMessage = {
+        id: `ai-${Date.now()}`,
+        role: 'assistant',
+        content: response.reply,
+        sources: response.sources,
+        createdAt: new Date().toISOString(),
+main
       }
     }
     recognition.onerror = () => setListening(false)
@@ -564,6 +583,25 @@ export function ChatPage() {
               )}
             </button>
 
+          <label className="mb-3 flex items-start gap-2 text-xs leading-relaxed text-ink-muted">
+            <input
+              type="checkbox"
+              checked={allowExternalProcessing}
+              onChange={(event) =>
+                setAllowExternalProcessing(event.target.checked)
+              }
+              className="mt-0.5 h-4 w-4 shrink-0 rounded border-border text-brand-green focus:ring-sky-accent"
+            />
+            <span>
+              Allow external AI processing. If enabled and configured, your
+              message, recent chat history, dietary preferences, allergies, and
+              goals will be sent to the provider (OpenAI by default). The
+              provider&apos;s privacy and retention terms apply. Leave
+              unchecked for local reference-based replies.
+            </span>
+          </label>
+
+          <form onSubmit={handleSubmit} className="flex gap-2.5">
             <input
               type="text"
               value={input}

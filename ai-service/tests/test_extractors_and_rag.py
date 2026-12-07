@@ -1,8 +1,13 @@
+import asyncio
 from fastapi.testclient import TestClient
+from types import SimpleNamespace
+from unittest.mock import patch
 from app.extractors.food_label_extractor import parse_food_label_text
+from app.llm.explainer import generate_grounded_chat_reply
 from app.extractors.lab_report_extractor import extract_lab_report
 from app.main import app
 from app.retrieval.rag_store import retrieve_relevant_sources
+from app.schemas.models import ChatRequest
 
 client = TestClient(app)
 
@@ -112,3 +117,95 @@ def test_chat_endpoint_returns_sources_and_disclaimer():
     body = res.json()
     assert len(body["sources"]) >= 1
     assert "not medical diagnosis" in body["disclaimer"].lower()
+
+
+def test_chat_does_not_send_to_external_provider_without_opt_in():
+    calls = []
+
+    class UnexpectedExternalClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, *args, **kwargs):
+            calls.append((args, kwargs))
+
+    payload = ChatRequest(
+        message="What are some general high-fiber foods?",
+        userContext={"dietaryPreferences": ["vegetarian"]},
+    )
+    with (
+        patch(
+            "app.llm.explainer.get_settings",
+            return_value=SimpleNamespace(
+                llm_api_key="test-key",
+                llm_base_url="https://provider.example/v1",
+                llm_model="test-model",
+            ),
+        ),
+        patch("app.llm.explainer.httpx.AsyncClient", UnexpectedExternalClient),
+    ):
+        response = asyncio.run(generate_grounded_chat_reply(payload))
+
+    assert calls == []
+    assert "trusted nutrition guidance" in response.answer.lower()
+
+
+def test_chat_sends_to_external_provider_only_after_opt_in():
+    calls = []
+
+    class MockResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": "Provider reply"}}]}
+
+    class MockExternalClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, url, **kwargs):
+            calls.append((url, kwargs))
+            return MockResponse()
+
+    payload = ChatRequest(
+        message="What are some general high-fiber foods?",
+        userContext={
+            "dietaryPreferences": ["vegetarian"],
+            "allergies": ["peanuts"],
+            "healthGoals": ["more fiber"],
+        },
+        history=[{"role": "user", "content": "I avoid peanuts."}],
+        allowExternalProcessing=True,
+    )
+    with (
+        patch(
+            "app.llm.explainer.get_settings",
+            return_value=SimpleNamespace(
+                llm_api_key="test-key",
+                llm_base_url="https://provider.example/v1",
+                llm_model="test-model",
+            ),
+        ),
+        patch("app.llm.explainer.httpx.AsyncClient", MockExternalClient),
+    ):
+        response = asyncio.run(generate_grounded_chat_reply(payload))
+
+    assert response.answer == "Provider reply"
+    assert len(calls) == 1
+    messages = calls[0][1]["json"]["messages"]
+    assert "vegetarian" in messages[1]["content"]
+    assert "peanuts" in messages[1]["content"]
+    assert messages[2]["content"] == "I avoid peanuts."
