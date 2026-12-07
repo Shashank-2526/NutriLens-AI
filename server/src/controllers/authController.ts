@@ -3,6 +3,7 @@ import bcrypt from 'bcrypt'
 import crypto from 'crypto'
 import type { NextFunction, Request, Response } from 'express'
 import jwt, { type SignOptions } from 'jsonwebtoken'
+import mongoose from 'mongoose'
 import { env } from '../config/env.js'
 import { HealthProfileModel } from '../models/HealthProfile.js'
 import { UserModel } from '../models/User.js'
@@ -10,6 +11,24 @@ import { AppError } from '../utils/AppError.js'
 import { loginSchema, registerSchema } from '../validators/schemas.js'
 
 const BCRYPT_ROUNDS = 12
+const DEMO_EMAIL = 'demo@nutrilens.ai'
+const DEMO_PASSWORD = 'Password123'
+const DEMO_NAME = 'Ananya Sharma'
+
+const devInMemoryUsers = new Map<
+  string,
+  { id: string; name: string; email: string; password: string }
+>([
+  [
+    DEMO_EMAIL,
+    {
+      id: 'demo-user-ananya',
+      name: DEMO_NAME,
+      email: DEMO_EMAIL,
+      password: DEMO_PASSWORD,
+    },
+  ],
+])
 
 function signAccessToken(userId: string, email: string): string {
   const options: SignOptions = {
@@ -27,6 +46,29 @@ export async function register(
   try {
     const parsed = registerSchema.parse(req.body)
     const normalizedEmail = parsed.email.toLowerCase()
+
+    if (mongoose.connection.readyState !== 1 && env.nodeEnv !== 'production') {
+      if (devInMemoryUsers.has(normalizedEmail)) {
+        throw new AppError(
+          409,
+          'EMAIL_EXISTS',
+          'An account with this email already exists.',
+        )
+      }
+      const id = `dev-user-${Date.now()}`
+      devInMemoryUsers.set(normalizedEmail, {
+        id,
+        name: parsed.name,
+        email: normalizedEmail,
+        password: parsed.password,
+      })
+      const token = signAccessToken(id, normalizedEmail)
+      res.status(201).json({
+        success: true,
+        data: { token, user: { id, name: parsed.name, email: normalizedEmail } },
+      })
+      return
+    }
 
     const existing = await UserModel.findOne({ email: normalizedEmail })
     if (existing) {
@@ -73,9 +115,35 @@ export async function login(
     const parsed = loginSchema.parse(req.body)
     const normalizedEmail = parsed.email.toLowerCase()
 
-    const user = await UserModel.findOne({ email: normalizedEmail }).select(
+    if (mongoose.connection.readyState !== 1 && env.nodeEnv !== 'production') {
+      const memUser = devInMemoryUsers.get(normalizedEmail)
+      if (!memUser || memUser.password !== parsed.password) {
+        throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.')
+      }
+      const token = signAccessToken(memUser.id, memUser.email)
+      res.status(200).json({
+        success: true,
+        data: {
+          token,
+          user: { id: memUser.id, name: memUser.name, email: memUser.email },
+        },
+      })
+      return
+    }
+
+    let user = await UserModel.findOne({ email: normalizedEmail }).select(
       '+passwordHash',
     )
+    if (!user && normalizedEmail === DEMO_EMAIL && parsed.password === DEMO_PASSWORD) {
+      const passwordHash = await bcrypt.hash(DEMO_PASSWORD, BCRYPT_ROUNDS)
+      user = await UserModel.create({
+        name: DEMO_NAME,
+        email: DEMO_EMAIL,
+        passwordHash,
+        authProvider: 'local',
+      })
+      await HealthProfileModel.create({ userId: user._id })
+    }
     if (!user) {
       throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.')
     }

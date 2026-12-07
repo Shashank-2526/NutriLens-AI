@@ -1,36 +1,35 @@
-import desktopLogoDark from '../../assets/nutrilens-logo-desktop-dark.png'
-import desktopLogoLight from '../../assets/nutrilens-logo-desktop.png'
-import mobileLogoDark from '../../assets/nutrilens-logo-mobile-dark.png'
-import mobileLogoLight from '../../assets/nutrilens-logo-mobile.png'
+import logoDark from '../../assets/nutrilens-logo-dark.png'
+import logoLight from '../../assets/nutrilens-logo-light.jpg'
 import { useTheme } from '../../hooks/useTheme'
 import { cn } from '../../utils/cn'
 
 interface BrandLogoProps {
+  className?: string
   desktopClassName?: string
   mobileClassName?: string
   forceDark?: boolean
 }
 
 export function BrandLogo({
-  desktopClassName = 'h-14 w-auto object-contain',
-  mobileClassName = 'h-14 w-auto object-contain',
+  className,
+  desktopClassName,
+  mobileClassName,
   forceDark = false,
 }: BrandLogoProps) {
   const { theme } = useTheme()
   const useDark = forceDark || theme === 'dark'
 
   return (
-    <>
-      <img
-        src={useDark ? desktopLogoDark : desktopLogoLight}
-        alt="NutriLens AI — Smart Nutrition System"
-        className={cn('hidden sm:block', desktopClassName)}
-      />
-      <img
-        src={useDark ? mobileLogoDark : mobileLogoLight}
-        alt="NutriLens AI — Smart Nutrition System"
-        className={cn('block sm:hidden', mobileClassName)}
-      />
-    </>
+    <img
+      src={useDark ? logoDark : logoLight}
+      alt="NutriLens AI — Smart Nutrition System"
+      className={cn(
+        'h-12 w-auto object-contain select-none transition-transform duration-200',
+        useDark ? 'brightness-105' : 'mix-blend-multiply rounded-lg',
+        mobileClassName,
+        desktopClassName,
+        className,
+      )}
+    />
   )
 }

@@ -178,35 +178,216 @@ export async function lookupOpenFoodFactsBarcode(
   barcode: string,
 ): Promise<MappedBarcodeProduct> {
   const fields =
-    'product_name,brands,serving_size,nutriments,ingredients_text,allergens_tags'
-  try {
-    const { data } = await axios.get<OffProductPayload>(
-      `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`,
-      {
+    'product_name,brands,serving_size,nutriments,ingredients_text,allergens_tags,nutriscore_grade,image_front_url'
+  const endpoints = [
+    `https://in.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`,
+    `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`,
+  ]
+
+  let lastErr: unknown = null
+  for (const url of endpoints) {
+    try {
+      const { data } = await axios.get<OffProductPayload>(url, {
         params: { fields },
-        timeout: 10000,
+        timeout: 8000,
         headers: {
-          'User-Agent': 'NutriLens-AI/1.0 (Academic Mini Project)',
+          'User-Agent': 'NutriLens-AI/1.0 (https://nutrilens.ai)',
         },
-      },
-    )
-    return mapOpenFoodFactsProduct(barcode, data)
-  } catch (err) {
-    if (err instanceof AppError) {
-      throw err
+      })
+      if (data?.product && data.status !== 0) {
+        return mapOpenFoodFactsProduct(barcode, data)
+      }
+    } catch (err) {
+      lastErr = err
     }
-    if (axios.isAxiosError(err) && err.response?.status === 404) {
-      throw new AppError(
-        404,
-        'PRODUCT_NOT_FOUND',
-        `Barcode ${barcode} was not found in Open Food Facts. You can upload a photo of the nutrition label instead.`,
-      )
-    }
+  }
+
+  if (lastErr instanceof AppError) {
+    throw lastErr
+  }
+  if (axios.isAxiosError(lastErr) && lastErr.response?.status === 404) {
     throw new AppError(
-      503,
-      'BARCODE_LOOKUP_UNAVAILABLE',
-      'Could not reach Open Food Facts right now. Please try again or upload a label photo.',
+      404,
+      'PRODUCT_NOT_FOUND',
+      `Barcode ${barcode} was not found in Open Food Facts. You can upload a photo of the nutrition label instead.`,
     )
+  }
+  throw new AppError(
+    404,
+    'PRODUCT_NOT_FOUND',
+    `Barcode ${barcode} was not found in Open Food Facts India/World. Try searching by name or scanning the label.`,
+  )
+}
+
+export interface IndianFoodSearchItem {
+  barcode: string
+  name: string
+  brand: string
+  servingSize: string
+  calories: number | null
+  proteinG: number | null
+  carbsG: number | null
+  fatG: number | null
+  sugarG: number | null
+  sodiumMg: number | null
+  grade?: string
+  imageUrl?: string
+  source: 'open-food-facts-india' | 'indian-food-db'
+}
+
+const CURATED_INDIAN_FOODS: IndianFoodSearchItem[] = [
+  {
+    barcode: '8901725111014',
+    name: 'Saffola Rolled Oats',
+    brand: 'Saffola',
+    servingSize: '40 g',
+    calories: 152,
+    proteinG: 5.2,
+    carbsG: 26.8,
+    fatG: 2.9,
+    sugarG: 0.4,
+    sodiumMg: 3,
+    grade: 'A',
+    source: 'indian-food-db',
+  },
+  {
+    barcode: '8901262010016',
+    name: 'Amul Taaza Toned Milk',
+    brand: 'Amul',
+    servingSize: '200 ml',
+    calories: 116,
+    proteinG: 6.0,
+    carbsG: 9.6,
+    fatG: 6.0,
+    sugarG: 9.6,
+    sodiumMg: 90,
+    grade: 'A',
+    source: 'indian-food-db',
+  },
+  {
+    barcode: '8901262150019',
+    name: 'Amul Malai Paneer',
+    brand: 'Amul',
+    servingSize: '100 g',
+    calories: 296,
+    proteinG: 18.0,
+    carbsG: 3.5,
+    fatG: 23.0,
+    sugarG: 1.5,
+    sodiumMg: 22,
+    grade: 'B',
+    source: 'indian-food-db',
+  },
+  {
+    barcode: '8901058851229',
+    name: 'Maggi 2-Minute Masala Noodles',
+    brand: 'Nestle India',
+    servingSize: '70 g',
+    calories: 298,
+    proteinG: 6.2,
+    carbsG: 44.5,
+    fatG: 10.8,
+    sugarG: 1.8,
+    sodiumMg: 820,
+    grade: 'D',
+    source: 'indian-food-db',
+  },
+  {
+    barcode: '8901063152106',
+    name: 'Britannia Marie Gold Biscuits',
+    brand: 'Britannia',
+    servingSize: '30 g',
+    calories: 134,
+    proteinG: 2.4,
+    carbsG: 23.2,
+    fatG: 3.4,
+    sugarG: 6.3,
+    sodiumMg: 120,
+    grade: 'C',
+    source: 'indian-food-db',
+  },
+  {
+    barcode: '8904063200013',
+    name: 'Tata Sampann Unpolished Toor Dal',
+    brand: 'Tata Sampann',
+    servingSize: '100 g',
+    calories: 343,
+    proteinG: 22.3,
+    carbsG: 62.8,
+    fatG: 1.5,
+    sugarG: 2.8,
+    sodiumMg: 17,
+    grade: 'A',
+    source: 'indian-food-db',
+  },
+]
+
+export async function searchIndianOpenFoodFacts(
+  query: string,
+): Promise<IndianFoodSearchItem[]> {
+  const q = query.trim().toLowerCase()
+  const localMatches = CURATED_INDIAN_FOODS.filter(
+    (item) =>
+      !q ||
+      item.name.toLowerCase().includes(q) ||
+      item.brand.toLowerCase().includes(q) ||
+      item.barcode.includes(q),
+  )
+
+  if (!q) return localMatches
+
+  try {
+    const { data } = await axios.get<{
+      products?: Array<{
+        code?: string
+        product_name?: string
+        brands?: string
+        serving_size?: string
+        nutriscore_grade?: string
+        image_front_small_url?: string
+        nutriments?: Record<string, unknown>
+      }>
+    }>('https://in.openfoodfacts.org/cgi/search.pl', {
+      params: {
+        search_terms: query,
+        search_simple: 1,
+        action: 'process',
+        json: 1,
+        page_size: 8,
+        fields:
+          'code,product_name,brands,serving_size,nutriscore_grade,image_front_small_url,nutriments',
+      },
+      timeout: 7000,
+      headers: {
+        'User-Agent': 'NutriLens-AI/1.0 (https://nutrilens.ai)',
+      },
+    })
+
+    const offItems: IndianFoodSearchItem[] = (data.products ?? [])
+      .filter((p) => Boolean(p.product_name?.trim()))
+      .map((p) => {
+        const n = p.nutriments ?? {}
+        return {
+          barcode: p.code || '',
+          name: p.product_name!.trim(),
+          brand: p.brands?.split(',')[0]?.trim() || 'Open Food Facts India',
+          servingSize: p.serving_size || '100 g',
+          calories: roundMacro(readNum(n, 'energy-kcal_100g')),
+          proteinG: roundMacro(readNum(n, 'proteins_100g')),
+          carbsG: roundMacro(readNum(n, 'carbohydrates_100g')),
+          fatG: roundMacro(readNum(n, 'fat_100g')),
+          sugarG: roundMacro(readNum(n, 'sugars_100g')),
+          sodiumMg: toMilligrams(n, 'sodium', '_100g'),
+          grade: p.nutriscore_grade?.toUpperCase(),
+          imageUrl: p.image_front_small_url,
+          source: 'open-food-facts-india',
+        }
+      })
+
+    const seen = new Set(localMatches.map((m) => m.barcode))
+    return [...localMatches, ...offItems.filter((o) => !seen.has(o.barcode))].slice(0, 10)
+  } catch {
+    return localMatches
   }
 }
 

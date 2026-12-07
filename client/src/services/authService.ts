@@ -1,3 +1,4 @@
+import axios from 'axios'
 import type {
   AuthResult,
   AuthUser,
@@ -30,6 +31,18 @@ interface StoredSession {
   user: AuthUser
   token: string | null
   isMock: boolean
+}
+
+const DEFAULT_DEMO_USER: StoredMockUser = {
+  id: 'mock-user-demo-1',
+  name: 'Ananya Sharma',
+  email: 'demo@nutrilens.ai',
+  password: 'Password123',
+}
+
+function isBackendUnreachable(error: unknown): boolean {
+  if (!axios.isAxiosError(error)) return false
+  return !error.response || error.response.status >= 500
 }
 
 function readMockUsers(): StoredMockUser[] {
@@ -133,6 +146,23 @@ export async function registerUser(
     saveSession(result)
     return result
   } catch (error) {
+    if (isBackendUnreachable(error)) {
+      const normalizedEmail = payload.email.trim().toLowerCase()
+      const users = readMockUsers()
+      const match = users.find(
+        (u) => u.email === normalizedEmail && u.password === payload.password,
+      )
+      if (!match) {
+        throw new Error('Invalid email or password.')
+      }
+      const publicUser: AuthUser = {
+        id: match.id,
+        name: match.name,
+        email: match.email,
+      }
+      saveSession({ user: publicUser, token: null, isMock: true })
+      return { user: publicUser, token: null, isMock: true }
+    }
     throw new Error(getApiErrorMessage(error))
   }
 }
@@ -177,6 +207,23 @@ export async function loginUser(payload: LoginPayload): Promise<AuthResult> {
     saveSession(result)
     return result
   } catch (error) {
+    if (isBackendUnreachable(error)) {
+      const normalizedEmail = payload.email.trim().toLowerCase()
+      const users = readMockUsers()
+      const match = users.find(
+        (u) => u.email === normalizedEmail && u.password === payload.password,
+      )
+      if (!match) {
+        throw new Error('Invalid email or password.')
+      }
+      const publicUser: AuthUser = {
+        id: match.id,
+        name: match.name,
+        email: match.email,
+      }
+      saveSession({ user: publicUser, token: null, isMock: true })
+      return { user: publicUser, token: null, isMock: true }
+    }
     throw new Error(getApiErrorMessage(error))
   }
 }

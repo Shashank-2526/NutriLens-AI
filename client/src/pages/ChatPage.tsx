@@ -1,31 +1,73 @@
 import {
-  AlertCircle,
-  BookOpen,
-  BotMessageSquare,
-  Loader2,
+  Camera,
+  ImagePlus,
+  Mic,
+  MicOff,
+  Pill,
   Send,
+  Sprout,
+  Stethoscope,
+  Volume2,
+  VolumeX,
+  Zap,
 } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
-import { Card, CardBody, CardHeader } from '../components/ui/Card'
-import { StatusBadge } from '../components/ui/StatusBadge'
-import { sendChatMessage } from '../services/nutriDataService'
-import type { ChatMessage } from '../types/api'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { useWorkspace } from '../context/WorkspaceContext'
+import {
+  analyzeImageWithVoiceAgent,
+  askVoiceNutritionAgent,
+  speakInLanguage,
+  type ClinicalGuidance,
+  type VoiceLang,
+} from '../services/voiceAgentService'
+import { cn } from '../utils/cn'
 
-const SUGGESTED_PROMPTS = [
-  'How should I read added sugar vs total sugar on a food label?',
-  'What are general protein and fiber food sources for vegetarians?',
-  'Why does sodium matter on packaged snacks?',
+interface AssistantMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  imagePreview?: string
+  latencyMs?: number
+  language?: VoiceLang
+  model?: string
+  clinicalGuidance?: ClinicalGuidance
+}
+
+const PROMPT_CHIPS = [
+  '2 idlis and 1 bowl sambar',
+  'Vitamin D is 22 ng/mL — what doctor & supplement?',
+  'Low haemoglobin / fatigue — what should I do?',
+  'Why did Honey Nut Granola receive 49/100?',
+  'Compare these two breakfast cereals.',
+  'Acidity & bloating after dinner — advice?',
 ]
 
+interface BrowserSpeechRecognition {
+  lang: string
+  interimResults: boolean
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
+  onerror: (() => void) | null
+  onend: (() => void) | null
+  start: () => void
+  stop: () => void
+}
+
 export function ChatPage() {
-  const [sessionId, setSessionId] = useState<string | null>(null)
-  const [messages, setMessages] = useState<ChatMessage[]>([
+  const [searchParams] = useSearchParams()
+  const { profile, labReports, settings, updateSettings } = useWorkspace()
+  const firstName = profile.fullName.split(' ')[0] || 'Ananya'
+
+  const [language, setLanguage] = useState<VoiceLang>(settings.voiceLanguage)
+  const [input, setInput] = useState('')
+  const [sending, setSending] = useState(false)
+  const [listening, setListening] = useState(false)
+  const [liveCamOpen, setLiveCamOpen] = useState(false)
+  const [messages, setMessages] = useState<AssistantMessage[]>([
     {
-      id: 'welcome-msg',
+      id: 'nutri-welcome',
       role: 'assistant',
-      content:
-        'Hello! I am the NutriLens AI nutrition assistant. Ask me about nutrition labels, food nutrients, or general lab-marker terminology. For medical diagnoses or prescriptions, always consult a qualified doctor.',
-      createdAt: new Date().toISOString(),
+      content: `Hi ${firstName}! I’m Nutri powered by Ollama & NutriVoice. Ask me by voice, text, or live camera photo—and I’ll reply and speak in English, हिंदी, or ಕನ್ನಡ.`,
     },
   ])
   const [input, setInput] = useState('')
@@ -33,20 +75,210 @@ export function ChatPage() {
   const [allowExternalProcessing, setAllowExternalProcessing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  async function submitQuestion(question: string) {
-    const trimmed = question.trim()
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const endRef = useRef<HTMLDivElement>(null)
+  const handledQueryRef = useRef<string | null>(null)
+
+  const labSummary = useMemo(() => {
+    const r = labReports[0]
+    if (!r) return undefined
+    return r.markers
+      .map((m) => `${m.name}: ${m.value} ${m.unit} (${m.status})`)
+      .join('; ')
+  }, [labReports])
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages])
+
+  function speakReply(text: string, lang: VoiceLang) {
+    speakInLanguage(text, lang)
+  }
+
+  async function handleImageUpload(file?: File) {
+    if (!file || sending) return
+    const reader = new FileReader()
+    reader.onload = async () => {
+      const base64 = String(reader.result || '')
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `user-img-${Date.now()}`,
+          role: 'user',
+          content: 'Analyze this food / label / lab report image',
+          imagePreview: base64,
+        },
+      ])
+      setSending(true)
+      const res = await analyzeImageWithVoiceAgent(
+        base64,
+        'Identify the food, nutrition label, or lab report in this image and give a quick, simple summary.',
+        language,
+      )
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `ai-img-${Date.now()}`,
+          role: 'assistant',
+          content: res.reply,
+          latencyMs: res.latencyMs,
+          language: res.language,
+          model: res.model,
+          clinicalGuidance: res.clinicalGuidance,
+        },
+      ])
+      setSending(false)
+      if (settings.voiceAutoSpeak) speakReply(res.reply, res.language)
+    }
+    reader.readAsDataURL(file)
+  }
+
+  async function toggleLiveCam() {
+    if (liveCamOpen) {
+      streamRef.current?.getTracks().forEach((t) => t.stop())
+      streamRef.current = null
+      setLiveCamOpen(false)
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' },
+      })
+      streamRef.current = stream
+      setLiveCamOpen(true)
+      setTimeout(() => {
+        if (videoRef.current) videoRef.current.srcObject = stream
+      }, 50)
+    } catch {
+      fileInputRef.current?.click()
+    }
+  }
+
+  async function snapAndAnalyze() {
+    const video = videoRef.current
+    if (!video || sending) return
+    const canvas = document.createElement('canvas')
+    canvas.width = video.videoWidth || 640
+    canvas.height = video.videoHeight || 480
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+    const base64 = canvas.toDataURL('image/jpeg', 0.85)
+    streamRef.current?.getTracks().forEach((t) => t.stop())
+    streamRef.current = null
+    setLiveCamOpen(false)
+
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `user-cam-${Date.now()}`,
+        role: 'user',
+        content: 'Live camera capture',
+        imagePreview: base64,
+      },
+    ])
+    setSending(true)
+    const res = await analyzeImageWithVoiceAgent(
+      base64,
+      'Analyze this live camera photo of food, a nutrition label, or a lab report.',
+      language,
+    )
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `ai-cam-${Date.now()}`,
+        role: 'assistant',
+        content: res.reply,
+        latencyMs: res.latencyMs,
+        language: res.language,
+        model: res.model,
+        clinicalGuidance: res.clinicalGuidance,
+      },
+    ])
+    setSending(false)
+    if (settings.voiceAutoSpeak) speakReply(res.reply, res.language)
+  }
+
+  async function submitPrompt(rawText: string, viaVoice = false) {
+    const trimmed = rawText.trim()
     if (!trimmed || sending) return
 
-    setError(null)
-    const userMsg: ChatMessage = {
+    const userMsg: AssistantMessage = {
       id: `user-${Date.now()}`,
       role: 'user',
       content: trimmed,
-      createdAt: new Date().toISOString(),
     }
     setMessages((prev) => [...prev, userMsg])
     setInput('')
     setSending(true)
+
+    const res = await askVoiceNutritionAgent(trimmed, language, labSummary)
+    const assistantMsg: AssistantMessage = {
+      id: `ai-${Date.now()}`,
+      role: 'assistant',
+      content: res.reply,
+      latencyMs: res.latencyMs,
+      language: res.language,
+      model: res.model,
+      clinicalGuidance: res.clinicalGuidance,
+    }
+    setMessages((prev) => [...prev, assistantMsg])
+    setSending(false)
+
+    if ((viaVoice || settings.voiceAutoSpeak) && settings.voiceAutoSpeak) {
+      speakReply(res.reply, res.language)
+    }
+  }
+
+  // Handle ?q=... deep links (e.g. from NutriScan "Ask Nutri" button)
+  useEffect(() => {
+    const q = searchParams.get('q')
+    if (q && handledQueryRef.current !== q) {
+      handledQueryRef.current = q
+      void submitPrompt(q)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams])
+
+  function toggleMic() {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => BrowserSpeechRecognition
+      webkitSpeechRecognition?: new () => BrowserSpeechRecognition
+    }
+    const SpeechRecognition =
+      win.SpeechRecognition || win.webkitSpeechRecognition
+
+    if (!SpeechRecognition) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `sys-${Date.now()}`,
+          role: 'assistant',
+          content:
+            'Voice microphone input requires Chrome or Edge Web Speech API. You can still type below for an instant response!',
+        },
+      ])
+      return
+    }
+
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop()
+      setListening(false)
+      return
+    }
+
+    const recognition = new SpeechRecognition()
+    recognition.lang =
+      language === 'hi' ? 'hi-IN' : language === 'kn' ? 'kn-IN' : 'en-IN'
+    recognition.interimResults = false
+    recognition.onresult = (event) => {
+      const transcript = event.results[0]?.[0]?.transcript ?? ''
+      setListening(false)
+      if (transcript.trim()) {
+        void submitPrompt(transcript, true)
 
     try {
       const response = await sendChatMessage(
@@ -61,98 +293,295 @@ export function ChatPage() {
         content: response.reply,
         sources: response.sources,
         createdAt: new Date().toISOString(),
+main
       }
-      setMessages((prev) => [...prev, assistantMsg])
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to reach AI nutrition assistant.',
-      )
-    } finally {
-      setSending(false)
     }
+    recognition.onerror = () => setListening(false)
+    recognition.onend = () => setListening(false)
+
+    recognitionRef.current = recognition
+    setListening(true)
+    recognition.start()
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    void submitQuestion(input)
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    void submitPrompt(input, false)
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-12">
-      <Card className="flex h-[72vh] flex-col lg:col-span-8">
-        <CardHeader
-          title="AI Nutritionist"
-          subtitle="Grounded in WHO, USDA FoodData Central, and FDA nutrition-label guidance"
-          action={
-            <StatusBadge tone="info">
-              <BotMessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Source-Grounded</span>
-            </StatusBadge>
-          }
-        />
+    <div className="space-y-5 pb-6">
+      <section className="animate-rise">
+        <p className="eyebrow-label">
+          <span className="h-1.5 w-1.5 rounded-full bg-green" />
+          AI NUTRITION ASSISTANT
+        </p>
+        <h1 className="font-serif-display mt-1.5 text-[clamp(30px,3vw,42px)] leading-tight tracking-[-0.025em] text-heading">
+          Ask Nutri
+        </h1>
+        <p className="mt-1 text-sm text-muted">
+          A friendly place to ask by voice or text—quick, verified nutrition answers in English, Hindi, or Kannada.
+        </p>
+      </section>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+      <div className="animate-rise stagger-1 panel flex h-[68vh] min-h-[480px] flex-col overflow-hidden">
+        {/* Chat Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-sage-bg text-sage-ink">
+              <Sprout className="h-4.5 w-4.5" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold text-ink">Nutri</p>
+              <p className="flex items-center gap-1.5 text-[11px] text-muted">
+                <span className="animate-blink inline-block h-1.5 w-1.5 rounded-full bg-green" />
+                <span>NutriVoice assistant · instant response</span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                updateSettings({ voiceAutoSpeak: !settings.voiceAutoSpeak })
+              }
+              title={
+                settings.voiceAutoSpeak
+                  ? 'Auto-speak replies ON'
+                  : 'Auto-speak replies OFF'
+              }
+              className={cn(
+                'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
+                settings.voiceAutoSpeak
+                  ? 'border-sage-bg bg-sage-bg text-sage-ink'
+                  : 'border-line bg-subtle text-muted',
+              )}
+            >
+              {settings.voiceAutoSpeak ? (
+                <Volume2 className="h-3.5 w-3.5" />
+              ) : (
+                <VolumeX className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {settings.voiceAutoSpeak ? 'Voice On' : 'Muted'}
+              </span>
+            </button>
+
+            <select
+              aria-label="Voice assistant language"
+              value={language}
+              onChange={(e) => {
+                const next = e.target.value as VoiceLang
+                setLanguage(next)
+                updateSettings({ voiceLanguage: next })
+              }}
+              className="h-8 rounded-lg border border-line bg-subtle px-2.5 text-xs font-medium text-ink outline-none"
+            >
+              <option value="en">English</option>
+              <option value="hi">हिंदी (Hindi)</option>
+              <option value="kn">ಕನ್ನಡ (Kannada)</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Live Camera Feed (Gemini Live Style) */}
+        {liveCamOpen ? (
+          <div className="relative border-b border-line bg-black">
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              className="h-56 w-full object-cover"
+            />
+            <div className="flex items-center justify-center gap-3 bg-black/75 py-2.5">
+              <button
+                type="button"
+                onClick={() => void snapAndAnalyze()}
+                className="btn-primary-forest rounded-full px-5 text-xs"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                <span>Capture &amp; Analyze</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void toggleLiveCam()}
+                className="rounded-full bg-white/20 px-4 py-2 text-xs font-medium text-white hover:bg-white/30"
+              >
+                Close Camera
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* Messages */}
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
           {messages.map((msg) => (
             <div
               key={msg.id}
-              className={
-                msg.role === 'user' ? 'flex justify-end' : 'flex justify-start'
-              }
+              className={cn(
+                'animate-rise-fast flex',
+                msg.role === 'user' ? 'justify-end' : 'justify-start',
+              )}
             >
               <div
-                className={
+                className={cn(
+                  'max-w-[82%] rounded-2xl px-4 py-3 text-[13.5px] leading-relaxed',
                   msg.role === 'user'
-                    ? 'max-w-[85%] rounded-2xl bg-[#0f2942] px-4 py-3 text-sm text-white dark:bg-emerald-600'
-                    : 'max-w-[88%] rounded-2xl border border-border bg-surface px-4 py-3 text-sm text-ink'
-                }
+                    ? 'bg-green text-white'
+                    : 'border border-line bg-subtle/80 text-ink',
+                )}
               >
-                <p className="whitespace-pre-line leading-relaxed">
-                  {msg.content}
-                </p>
-
-                {msg.sources && msg.sources.length > 0 ? (
-                  <div className="mt-3 space-y-1.5 border-t border-border pt-2.5">
-                    <p className="flex items-center gap-1.5 text-[11px] font-semibold text-navy-900">
-                      <BookOpen className="h-3.5 w-3.5 text-brand-green-dark dark:text-emerald-300" />
-                      <span>Trusted Sources</span>
-                    </p>
-                    {msg.sources.map((src) => (
-                      <div
-                        key={`${src.organization}-${src.title}`}
-                        className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5 text-[11px] text-ink-muted"
+                {msg.imagePreview ? (
+                  <img
+                    src={msg.imagePreview}
+                    alt="Uploaded food or lab report"
+                    className="mb-2 max-h-48 w-full rounded-xl object-cover"
+                  />
+                ) : null}
+                <p>{msg.content}</p>
+                {msg.clinicalGuidance ? (
+                  <div className="mt-3 space-y-2 rounded-xl border border-line bg-surface p-3 text-xs text-ink">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-green-deep">
+                        <Stethoscope className="h-3.5 w-3.5 text-green" />
+                        Consult: {msg.clinicalGuidance.doctorType}
+                      </span>
+                      <span
+                        className={cn(
+                          'rounded-full px-2 py-0.5 text-[10px] font-semibold',
+                          msg.clinicalGuidance.urgency === 'Prompt'
+                            ? 'bg-clay-bg text-clay-ink'
+                            : 'bg-sage-bg text-sage-ink',
+                        )}
                       >
-                        <strong className="text-navy-900">
-                          {src.organization} — {src.title}:
-                        </strong>{' '}
-                        {src.snippet}
-                      </div>
-                    ))}
+                        {msg.clinicalGuidance.urgency}
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      <p className="inline-flex items-center gap-1.5 font-semibold text-ink">
+                        <Pill className="h-3.5 w-3.5 text-sand-ink" />
+                        <span>Supplement / Medication Options:</span>
+                      </p>
+                      <ul className="space-y-0.5 pl-5 text-muted">
+                        {msg.clinicalGuidance.supplementOptions.map((opt) => (
+                          <li key={opt} className="list-disc">
+                            {opt}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <p className="text-[11px] text-sage-ink">
+                      <strong>Food pairing:</strong> {msg.clinicalGuidance.dietaryAction}
+                    </p>
+                    <p className="border-t border-line pt-1.5 text-[10.5px] text-muted">
+                      {msg.clinicalGuidance.disclaimer}
+                    </p>
+                  </div>
+                ) : null}
+                {msg.role === 'assistant' ? (
+                  <div className="mt-2 flex items-center gap-3 text-[11px] text-muted">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speakReply(msg.content, msg.language ?? language)
+                      }
+                      className="inline-flex items-center gap-1 font-medium text-sage-ink hover:underline"
+                    >
+                      <Volume2 className="h-3 w-3" />
+                      <span>Listen</span>
+                    </button>
+                    {typeof msg.latencyMs === 'number' ? (
+                      <span className="inline-flex items-center gap-1 tabular-nums">
+                        <Zap className="h-3 w-3 text-green" />
+                        {msg.latencyMs} ms
+                      </span>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
             </div>
           ))}
-
-          {sending ? (
-            <div className="flex items-center gap-2 text-xs text-ink-muted">
-              <Loader2 className="h-4 w-4 animate-spin text-sky-accent" />
-              <span>Checking trusted nutrition references...</span>
-            </div>
-          ) : null}
+          <div ref={endRef} />
         </div>
 
-        <div className="border-t border-border p-4">
-          {error ? (
-            <div
-              role="alert"
-              className="mb-3 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-300"
+        {/* Prompt Chips */}
+        <div className="flex gap-2 overflow-x-auto border-t border-line/60 px-5 py-2.5">
+          {PROMPT_CHIPS.map((chip) => (
+            <button
+              key={chip}
+              type="button"
+              onClick={() => void submitPrompt(chip)}
+              className="shrink-0 rounded-lg border border-line bg-subtle/70 px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-green/40 hover:bg-sage-bg/50"
             >
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          ) : null}
+              {chip}
+            </button>
+          ))}
+        </div>
+
+        {/* Input + Mic + Send */}
+        <form
+          onSubmit={handleSubmit}
+          className="border-t border-line bg-surface px-5 py-3.5"
+        >
+          <div className="flex items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => void handleImageUpload(e.target.files?.[0])}
+            />
+            <button
+              type="button"
+              onClick={() => void toggleLiveCam()}
+              title="Live Camera Analysis (Gemini Live Style)"
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-line bg-subtle px-3 text-xs font-semibold text-ink transition-colors hover:bg-sage-bg/60 hover:text-sage-ink"
+            >
+              <Camera className="h-4 w-4" />
+              <span className="hidden sm:inline">Live Cam</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              title="Upload Food / Lab Image"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-subtle text-ink transition-colors hover:bg-sage-bg/60 hover:text-sage-ink"
+            >
+              <ImagePlus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={toggleMic}
+              aria-label={listening ? 'Stop voice input' : 'Start voice input'}
+              className={cn(
+                'inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-all',
+                listening
+                  ? 'border-clay-ink bg-clay-bg text-clay-ink'
+                  : 'border-line bg-subtle text-ink hover:bg-sage-bg/60 hover:text-sage-ink',
+              )}
+            >
+              {listening ? (
+                <>
+                  <MicOff className="h-4 w-4" />
+                  <span className="flex h-3.5 items-end gap-0.5">
+                    <span className="voice-bar h-3 w-0.5 rounded-full bg-clay-ink" />
+                    <span
+                      className="voice-bar h-3 w-0.5 rounded-full bg-clay-ink"
+                      style={{ animationDelay: '0.15s' }}
+                    />
+                    <span
+                      className="voice-bar h-3 w-0.5 rounded-full bg-clay-ink"
+                      style={{ animationDelay: '0.3s' }}
+                    />
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Mic className="h-4 w-4" />
+                  <span className="hidden sm:inline">Speak</span>
+                </>
+              )}
+            </button>
 
           <label className="mb-3 flex items-start gap-2 text-xs leading-relaxed text-ink-muted">
             <input
@@ -177,42 +606,23 @@ export function ChatPage() {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask a nutrition or food-label question..."
-              maxLength={800}
-              className="flex-1 rounded-xl border border-border bg-white px-4 py-2.5 text-sm focus:border-sky-accent focus:outline-none"
+              placeholder="Ask about food, labels, or speak your meal..."
+              className="h-10 flex-1 rounded-lg border border-line bg-subtle/60 px-3.5 text-sm text-ink outline-none focus:border-green"
             />
+
             <button
               type="submit"
-              disabled={sending || !input.trim()}
-              className="inline-flex items-center gap-2 rounded-xl bg-brand-green px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-green-dark disabled:opacity-50"
+              disabled={!input.trim() || sending}
+              aria-label="Send message"
+              className="btn-primary-forest h-10 w-10 shrink-0 px-0 disabled:opacity-50"
             >
-              <Send className="h-4 w-4" aria-hidden="true" />
-              <span>Send</span>
+              <Send className="h-4 w-4" />
             </button>
-          </form>
-        </div>
-      </Card>
-
-      <div className="space-y-5 lg:col-span-4">
-        <Card>
-          <CardHeader
-            title="Suggested Questions"
-            subtitle="Click any topic to test"
-          />
-          <CardBody className="space-y-2.5">
-            {SUGGESTED_PROMPTS.map((prompt) => (
-              <button
-                key={prompt}
-                type="button"
-                disabled={sending}
-                onClick={() => void submitQuestion(prompt)}
-                className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-left text-xs font-medium text-navy-900 transition-colors hover:bg-sky-soft disabled:opacity-60"
-              >
-                {prompt}
-              </button>
-            ))}
-          </CardBody>
-        </Card>
+          </div>
+          <p className="mt-2 text-[11px] text-muted">
+            Instant nutrition guidance powered by NutriVoice. Chat history stays on this device.
+          </p>
+        </form>
       </div>
     </div>
   )
