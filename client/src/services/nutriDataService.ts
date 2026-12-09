@@ -751,6 +751,7 @@ export async function generateRecommendations(
 export async function sendChatMessage(
   message: string,
   sessionId?: string | null,
+  allowExternalProcessing = false,
 ): Promise<ChatResponse> {
   if (IS_MOCK_API) {
     await new Promise((resolve) => setTimeout(resolve, 400))
@@ -779,7 +780,11 @@ export async function sendChatMessage(
     const { data } = await apiClient.post<{
       success: boolean
       data: ChatResponse
-    }>('/chat', { sessionId: sessionId ?? undefined, message })
+    }>('/chat', {
+      sessionId: sessionId ?? undefined,
+      message,
+      allowExternalProcessing,
+    })
     return data.data
   } catch (error) {
     throw new Error(getApiErrorMessage(error))

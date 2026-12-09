@@ -35,7 +35,7 @@ async def generate_grounded_chat_reply(payload: ChatRequest) -> ChatResponse:
     settings = get_settings()
     sources = retrieve_relevant_sources(payload.message, top_k=2)
 
-    if settings.llm_api_key:
+    if settings.llm_api_key and payload.allowExternalProcessing:
         context_block = "\n".join(
             f"- [{s.organization} | {s.title}]: {s.snippet}" for s in sources
         )
@@ -87,7 +87,6 @@ async def generate_grounded_chat_reply(payload: ChatRequest) -> ChatResponse:
     )
     snippets = " ".join(f"[{s.organization}] {s.snippet}" for s in sources)
     fallback_answer = (
-        f"Based on trusted nutrition guidance{allergy_note}: {snippets} "
-        "Note: Add LLM_API_KEY in ai-service/.env for full conversational LLM phrasing."
+        f"Based on trusted nutrition guidance{allergy_note}: {snippets}"
     )
     return ChatResponse(answer=fallback_answer, sources=sources)

@@ -90,6 +90,7 @@ export async function askChatbotWithAi(payload: {
     healthGoals: string[]
   }
   history: Array<{ role: 'user' | 'assistant'; content: string }>
+  allowExternalProcessing: boolean
 }): Promise<AiChatResponse> {
   const { data } = await aiHttp.post<AiChatResponse>('/chat', payload)
   return data
