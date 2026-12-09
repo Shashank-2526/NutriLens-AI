@@ -17,6 +17,7 @@ import { useWorkspace } from '../context/WorkspaceContext'
 import {
   analyzeImageWithVoiceAgent,
   askVoiceNutritionAgent,
+  sanitizePlainText,
   speakInLanguage,
   type ClinicalGuidance,
   type VoiceLang,
@@ -51,6 +52,37 @@ interface BrowserSpeechRecognition {
   onend: (() => void) | null
   start: () => void
   stop: () => void
+}
+
+function CleanMessageContent({ content }: { content: string }) {
+  const cleaned = sanitizePlainText(content)
+  const sections = cleaned
+    .replace(
+      /\s*(Possible Specialist:|Suggested Steps:|Food Pairing:|Note:|Disclaimer:)/gi,
+      '\n$1',
+    )
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+
+  return (
+    <div className="space-y-1.5">
+      {sections.map((line, idx) => {
+        const labelMatch = line.match(
+          /^(Possible Specialist|Suggested Steps|Food Pairing|Note|Disclaimer):\s*(.+)$/i,
+        )
+        if (labelMatch) {
+          return (
+            <p key={idx}>
+              <span className="font-semibold text-green-deep">{labelMatch[1]}:</span>{' '}
+              <span>{labelMatch[2]}</span>
+            </p>
+          )
+        }
+        return <p key={idx}>{line}</p>
+      })}
+    </div>
+  )
 }
 
 export function ChatPage() {
@@ -439,7 +471,7 @@ main
                     className="mb-2 max-h-48 w-full rounded-xl object-cover"
                   />
                 ) : null}
-                <p>{msg.content}</p>
+                <CleanMessageContent content={msg.content} />
                 {msg.clinicalGuidance ? (
                   <div className="mt-3 space-y-2 rounded-xl border border-line bg-surface p-3 text-xs text-ink">
                     <div className="flex flex-wrap items-center justify-between gap-2">

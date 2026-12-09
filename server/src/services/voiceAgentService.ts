@@ -160,6 +160,19 @@ const NUMBER_WORDS: Record<string, number> = {
   ondu: 1, ಒಂದು: 1, eradu: 2, ಎರಡು: 2, mooru: 3, ಮೂರು: 3, nalku: 4, ನಾಲ್ಕು: 4,
 }
 
+export function sanitizePlainText(text: string): string {
+  return text
+    .replace(/\*\*(.+?)\*\*/gs, '$1')
+    .replace(/__(.+?)__/gs, '$1')
+    .replace(/(^|\s)\*([^*\n]+)\*(?=\s|[.,!?;:]|$)/g, '$1$2')
+    .replace(/^\s*[*•-]\s+/gm, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 export function detectVoiceLanguage(text: string, preferred: VoiceLang = 'en'): VoiceLang {
   if (/[\u0900-\u097F]/.test(text)) return 'hi'
   if (/[\u0C80-\u0CFF]/.test(text)) return 'kn'
@@ -448,8 +461,9 @@ export async function runOllamaVoiceAgent(params: {
   const systemPrompt = [
     'You are Nutri, a concise and accurate clinical nutrition assistant for Indian & global foods.',
     langInstruction,
+    'Write in clean plain text only. Never use markdown asterisks (* or **), hashtags, or bullet symbols.',
     'Keep answers short (2 to 4 crisp sentences), practical, and easy to speak aloud.',
-    'If lab markers or symptoms are mentioned, suggest the appropriate doctor specialist and educational supplement/diet steps with a brief doctor-consultation note.',
+    'If lab markers or symptoms are mentioned, include Possible Specialist and Suggested Steps clearly in plain text without asterisks.',
     params.labContext ? `User lab context: ${params.labContext}` : '',
   ]
     .filter(Boolean)
@@ -473,7 +487,8 @@ export async function runOllamaVoiceAgent(params: {
       { timeout: 20000 },
     )
 
-    const content = data?.message?.content?.trim()
+    const rawContent = data?.message?.content?.trim()
+    const content = rawContent ? sanitizePlainText(rawContent) : ''
     if (content) {
       const response: VoiceAgentResponse = {
         reply: content,
@@ -533,7 +548,7 @@ export async function runOllamaVisionAnalysis(params: {
         messages: [
           {
             role: 'system',
-            content: `You are NutriLens Live Vision AI. ${langInstruction} Be concise, accurate, and practical.`,
+            content: `You are NutriLens Live Vision AI. ${langInstruction} Be concise, accurate, and practical. Write in plain text without any markdown asterisks (* or **).`,
           },
           {
             role: 'user',
@@ -545,7 +560,8 @@ export async function runOllamaVisionAnalysis(params: {
       { timeout: 18000 },
     )
 
-    const content = data?.message?.content?.trim()
+    const rawContent = data?.message?.content?.trim()
+    const content = rawContent ? sanitizePlainText(rawContent) : ''
     if (content) {
       return {
         reply: content,

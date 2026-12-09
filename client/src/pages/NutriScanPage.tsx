@@ -10,11 +10,13 @@ import {
   Search,
   Upload,
 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import rolledOatsImg from '../assets/rolled-oats.jpg'
 import { useWorkspace } from '../context/WorkspaceContext'
 import {
   searchIndianFoods,
+  toProductScanItem,
   type IndianFoodSearchResult,
 } from '../services/voiceAgentService'
 import { cn } from '../utils/cn'
@@ -22,7 +24,7 @@ import { cn } from '../utils/cn'
 export function NutriScanPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { productScans, compareIds, toggleCompareId } = useWorkspace()
+  const { productScans, compareIds, toggleCompareId, addProductScan } = useWorkspace()
 
   const [scanMode, setScanMode] = useState<'label' | 'barcode' | 'ingredients'>('label')
   const [servingMode, setServingMode] = useState<'serving' | '100g'>('serving')
@@ -33,6 +35,25 @@ export function NutriScanPage() {
   const [indianResults, setIndianResults] = useState<IndianFoodSearchResult[]>([])
   const [searchingOff, setSearchingOff] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    void searchIndianFoods('').then(setIndianResults)
+  }, [])
+
+  function handleAnalyzeDatasetItem(item: IndianFoodSearchResult) {
+    const scan = toProductScanItem(item, rolledOatsImg)
+    addProductScan(scan)
+    setSearchParams({ product: scan.id })
+  }
+
+  function handleCompareDatasetItem(item: IndianFoodSearchResult) {
+    const scan = toProductScanItem(item, rolledOatsImg)
+    addProductScan(scan)
+    if (!compareIds.includes(scan.id)) {
+      toggleCompareId(scan.id)
+    }
+    setShowCompare(true)
+  }
 
   const selectedProductId = searchParams.get('product')
   const activeProduct = useMemo(
@@ -156,20 +177,20 @@ export function NutriScanPage() {
             <p className="mt-3 text-xs font-medium text-sage-ink">{uploadStatus}</p>
           ) : null}
 
-          {/* Open Food Facts India Search & Barcode Lookup */}
+          {/* USDA FoodData Central & Open Food Facts Search */}
           <form
             onSubmit={(e) => void handleIndianSearch(e)}
             className="mt-4 rounded-xl border border-line bg-subtle/60 p-3.5"
           >
             <p className="text-xs font-semibold text-ink">
-              Open Food Facts India — Barcode or Indian Food Search
+              USDA FoodData Central &amp; Open Food Facts — Search, Analyze &amp; Compare
             </p>
             <div className="mt-2 flex gap-2">
               <input
                 type="text"
                 value={indianQuery}
                 onChange={(e) => setIndianQuery(e.target.value)}
-                placeholder="Search Amul, Saffola, Maggi, Toor Dal or barcode (e.g. 8901725111014)..."
+                placeholder="Search any food (oats, milk, peanut butter, bread, dal, yogurt, noodles)..."
                 className="h-9 flex-1 rounded-lg border border-line bg-surface px-3 text-xs text-ink outline-none focus:border-green"
               />
               <button
@@ -182,26 +203,41 @@ export function NutriScanPage() {
               </button>
             </div>
             {indianResults.length > 0 ? (
-              <div className="mt-3 max-h-44 space-y-1.5 overflow-y-auto">
+              <div className="mt-3 max-h-56 space-y-1.5 overflow-y-auto">
                 {indianResults.map((item) => (
                   <div
                     key={`${item.barcode}-${item.name}`}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-xs"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="truncate font-semibold text-ink">
                         {item.name}
                       </p>
                       <p className="truncate text-[11px] text-muted">
-                        {item.brand} · {item.barcode || 'OFF India'} ·{' '}
-                        {item.calories ?? '—'} kcal / {item.servingSize}
+                        {item.brand} · {item.calories ?? '—'} kcal · P {item.proteinG ?? '—'}g · Sugar {item.sugarG ?? '—'}g / {item.servingSize}
                       </p>
                     </div>
-                    {item.grade ? (
-                      <span className="shrink-0 rounded-full bg-sage-bg px-2 py-0.5 text-[10px] font-semibold text-sage-ink">
-                        Grade {item.grade}
-                      </span>
-                    ) : null}
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {item.grade ? (
+                        <span className="rounded-full bg-sage-bg px-2 py-0.5 text-[10px] font-semibold text-sage-ink">
+                          {item.grade}
+                        </span>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => handleAnalyzeDatasetItem(item)}
+                        className="rounded-md border border-line bg-subtle px-2 py-1 text-[10px] font-semibold text-ink hover:border-green hover:text-green"
+                      >
+                        Analyze
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCompareDatasetItem(item)}
+                        className="rounded-md bg-green px-2 py-1 text-[10px] font-semibold text-white hover:bg-green-deep"
+                      >
+                        + Compare
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

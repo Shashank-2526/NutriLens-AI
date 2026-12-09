@@ -229,10 +229,13 @@ export interface IndianFoodSearchItem {
   carbsG: number | null
   fatG: number | null
   sugarG: number | null
+  fiberG?: number | null
+  saturatedFatG?: number | null
   sodiumMg: number | null
   grade?: string
+  score?: number
   imageUrl?: string
-  source: 'open-food-facts-india' | 'indian-food-db'
+  source: string
 }
 
 const CURATED_INDIAN_FOODS: IndianFoodSearchItem[] = [
@@ -316,11 +319,141 @@ const CURATED_INDIAN_FOODS: IndianFoodSearchItem[] = [
     carbsG: 62.8,
     fatG: 1.5,
     sugarG: 2.8,
+    fiberG: 15.0,
+    saturatedFatG: 0.3,
     sodiumMg: 17,
     grade: 'A',
-    source: 'indian-food-db',
+    score: 91,
+    source: 'open-food-facts-india',
+  },
+  {
+    barcode: '8901491101837',
+    name: 'Epigamia Natural Greek Yogurt',
+    brand: 'Epigamia',
+    servingSize: '90 g',
+    calories: 92,
+    proteinG: 8.5,
+    carbsG: 5.2,
+    fatG: 4.1,
+    sugarG: 3.9,
+    fiberG: 0,
+    saturatedFatG: 2.5,
+    sodiumMg: 48,
+    grade: 'A',
+    score: 86,
+    source: 'open-food-facts-india',
+  },
+  {
+    barcode: '8906067021014',
+    name: 'Pintola All Natural Peanut Butter (Unsweetened)',
+    brand: 'Pintola',
+    servingSize: '32 g',
+    calories: 198,
+    proteinG: 9.6,
+    carbsG: 6.0,
+    fatG: 16.0,
+    sugarG: 1.2,
+    fiberG: 2.8,
+    saturatedFatG: 2.4,
+    sodiumMg: 5,
+    grade: 'A',
+    score: 88,
+    source: 'open-food-facts-india',
+  },
+  {
+    barcode: '8901063010017',
+    name: 'Britannia 100% Whole Wheat Bread',
+    brand: 'Britannia',
+    servingSize: '50 g',
+    calories: 128,
+    proteinG: 4.8,
+    carbsG: 24.5,
+    fatG: 1.2,
+    sugarG: 2.1,
+    fiberG: 3.2,
+    saturatedFatG: 0.3,
+    sodiumMg: 210,
+    grade: 'B',
+    score: 76,
+    source: 'open-food-facts-india',
   },
 ]
+
+function computeQuickItemScore(item: {
+  proteinG: number | null
+  sugarG: number | null
+  fiberG?: number | null
+  saturatedFatG?: number | null
+  sodiumMg: number | null
+}): { score: number; grade: 'A' | 'B' | 'C' | 'D' } {
+  let score = 72
+  if (item.proteinG !== null && item.proteinG >= 10) score += 10
+  if (item.fiberG !== null && item.fiberG !== undefined && item.fiberG >= 4) score += 10
+  if (item.sugarG !== null && item.sugarG > 10) score -= Math.min(25, Math.round((item.sugarG - 10) * 1.4))
+  if (item.saturatedFatG !== null && item.saturatedFatG !== undefined && item.saturatedFatG > 4) {
+    score -= Math.min(15, Math.round((item.saturatedFatG - 4) * 2))
+  }
+  if (item.sodiumMg !== null && item.sodiumMg > 350) score -= Math.min(20, Math.round((item.sodiumMg - 350) / 30))
+  score = Math.max(20, Math.min(98, score))
+  const grade = score >= 80 ? 'A' : score >= 65 ? 'B' : score >= 50 ? 'C' : 'D'
+  return { score, grade }
+}
+
+async function searchUsdaFoods(query: string): Promise<IndianFoodSearchItem[]> {
+  const apiKey = process.env.USDA_API_KEY || 'DEMO_KEY'
+  const { data } = await axios.get<{
+    foods?: Array<{
+      fdcId?: number
+      description?: string
+      brandOwner?: string
+      servingSize?: number
+      servingSizeUnit?: string
+      foodNutrients?: Array<{ nutrientId?: number; value?: number; unitName?: string }>
+    }>
+  }>('https://api.nal.usda.gov/fdc/v1/foods/search', {
+    params: { api_key: apiKey, query, pageSize: 6 },
+    timeout: 6500,
+  })
+
+  return (data.foods ?? [])
+    .filter((f) => Boolean(f.description))
+    .map((f) => {
+      const n = f.foodNutrients ?? []
+      const getVal = (id: number) => {
+        const hit = n.find((x) => x.nutrientId === id)
+        return typeof hit?.value === 'number' ? roundMacro(hit.value) : null
+      }
+      const proteinG = getVal(1003)
+      const sugarG = getVal(2000)
+      const fiberG = getVal(1079)
+      const saturatedFatG = getVal(1258)
+      const sodiumMg = getVal(1093)
+      const { score, grade } = computeQuickItemScore({
+        proteinG,
+        sugarG,
+        fiberG,
+        saturatedFatG,
+        sodiumMg,
+      })
+      return {
+        barcode: f.fdcId ? `USDA-${f.fdcId}` : '',
+        name: f.description!.trim(),
+        brand: f.brandOwner?.trim() || 'USDA FoodData Central',
+        servingSize: f.servingSize ? `${f.servingSize} ${f.servingSizeUnit || 'g'}` : '100 g',
+        calories: getVal(1008),
+        proteinG,
+        carbsG: getVal(1005),
+        fatG: getVal(1004),
+        sugarG,
+        fiberG,
+        saturatedFatG,
+        sodiumMg,
+        grade,
+        score,
+        source: 'usda-fdc',
+      }
+    })
+}
 
 export async function searchIndianOpenFoodFacts(
   query: string,
@@ -336,8 +469,8 @@ export async function searchIndianOpenFoodFacts(
 
   if (!q) return localMatches
 
-  try {
-    const { data } = await axios.get<{
+  const [offSettled, usdaSettled] = await Promise.allSettled([
+    axios.get<{
       products?: Array<{
         code?: string
         product_name?: string
@@ -353,42 +486,70 @@ export async function searchIndianOpenFoodFacts(
         search_simple: 1,
         action: 'process',
         json: 1,
-        page_size: 8,
+        page_size: 6,
         fields:
           'code,product_name,brands,serving_size,nutriscore_grade,image_front_small_url,nutriments',
       },
-      timeout: 7000,
+      timeout: 6500,
       headers: {
         'User-Agent': 'NutriLens-AI/1.0 (https://nutrilens.ai)',
       },
-    })
+    }),
+    searchUsdaFoods(query),
+  ])
 
-    const offItems: IndianFoodSearchItem[] = (data.products ?? [])
-      .filter((p) => Boolean(p.product_name?.trim()))
-      .map((p) => {
-        const n = p.nutriments ?? {}
-        return {
-          barcode: p.code || '',
-          name: p.product_name!.trim(),
-          brand: p.brands?.split(',')[0]?.trim() || 'Open Food Facts India',
-          servingSize: p.serving_size || '100 g',
-          calories: roundMacro(readNum(n, 'energy-kcal_100g')),
-          proteinG: roundMacro(readNum(n, 'proteins_100g')),
-          carbsG: roundMacro(readNum(n, 'carbohydrates_100g')),
-          fatG: roundMacro(readNum(n, 'fat_100g')),
-          sugarG: roundMacro(readNum(n, 'sugars_100g')),
-          sodiumMg: toMilligrams(n, 'sodium', '_100g'),
-          grade: p.nutriscore_grade?.toUpperCase(),
-          imageUrl: p.image_front_small_url,
-          source: 'open-food-facts-india',
-        }
-      })
+  const offItems: IndianFoodSearchItem[] =
+    offSettled.status === 'fulfilled'
+      ? (offSettled.value.data.products ?? [])
+          .filter((p) => Boolean(p.product_name?.trim()))
+          .map((p) => {
+            const n = p.nutriments ?? {}
+            const proteinG = roundMacro(readNum(n, 'proteins_100g'))
+            const sugarG = roundMacro(readNum(n, 'sugars_100g'))
+            const fiberG = roundMacro(readNum(n, 'fiber_100g'))
+            const saturatedFatG = roundMacro(readNum(n, 'saturated-fat_100g'))
+            const sodiumMg = toMilligrams(n, 'sodium', '_100g')
+            const { score, grade } = computeQuickItemScore({
+              proteinG,
+              sugarG,
+              fiberG,
+              saturatedFatG,
+              sodiumMg,
+            })
+            return {
+              barcode: p.code || '',
+              name: p.product_name!.trim(),
+              brand: p.brands?.split(',')[0]?.trim() || 'Open Food Facts',
+              servingSize: p.serving_size || '100 g',
+              calories: roundMacro(readNum(n, 'energy-kcal_100g')),
+              proteinG,
+              carbsG: roundMacro(readNum(n, 'carbohydrates_100g')),
+              fatG: roundMacro(readNum(n, 'fat_100g')),
+              sugarG,
+              fiberG,
+              saturatedFatG,
+              sodiumMg,
+              grade: p.nutriscore_grade?.toUpperCase() || grade,
+              score,
+              imageUrl: p.image_front_small_url,
+              source: 'open-food-facts',
+            }
+          })
+      : []
 
-    const seen = new Set(localMatches.map((m) => m.barcode))
-    return [...localMatches, ...offItems.filter((o) => !seen.has(o.barcode))].slice(0, 10)
-  } catch {
-    return localMatches
+  const usdaItems: IndianFoodSearchItem[] =
+    usdaSettled.status === 'fulfilled' ? usdaSettled.value : []
+
+  const seen = new Set(localMatches.map((m) => m.barcode || m.name.toLowerCase()))
+  const merged = [...localMatches]
+  for (const item of [...offItems, ...usdaItems]) {
+    const key = item.barcode || item.name.toLowerCase()
+    if (!seen.has(key)) {
+      seen.add(key)
+      merged.push(item)
+    }
   }
+  return merged.slice(0, 12)
 }
 
 export async function lookupBarcodeProduct(

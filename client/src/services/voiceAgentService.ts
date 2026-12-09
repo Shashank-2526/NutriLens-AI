@@ -324,6 +324,18 @@ function runLocalVoiceFallback(message: string, language: VoiceLang): VoiceAgent
   }
 }
 
+export function sanitizePlainText(text: string): string {
+  return text
+    .replace(/\*\*(.+?)\*\*/gs, '$1')
+    .replace(/__(.+?)__/gs, '$1')
+    .replace(/^\s*[*•-]\s+/gm, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 export async function askVoiceNutritionAgent(
   message: string,
   language: VoiceLang = 'en',
@@ -336,7 +348,10 @@ export async function askVoiceNutritionAgent(
       { timeout: 22000 },
     )
     if (res.data?.success && res.data.data?.reply) {
-      return res.data.data
+      return {
+        ...res.data.data,
+        reply: sanitizePlainText(res.data.data.reply),
+      }
     }
   } catch {
     // Backend unavailable or timed out — use instant deterministic local engine
@@ -356,7 +371,10 @@ export async function analyzeImageWithVoiceAgent(
       { timeout: 20000 },
     )
     if (res.data?.success && res.data.data?.reply) {
-      return res.data.data
+      return {
+        ...res.data.data,
+        reply: sanitizePlainText(res.data.data.reply),
+      }
     }
   } catch {
     // Fallback if backend is offline
@@ -384,10 +402,149 @@ export interface IndianFoodSearchResult {
   carbsG: number | null
   fatG: number | null
   sugarG: number | null
+  fiberG?: number | null
+  saturatedFatG?: number | null
   sodiumMg: number | null
   grade?: string
+  score?: number
   imageUrl?: string
   source: string
+}
+
+export function toProductScanItem(
+  item: IndianFoodSearchResult,
+  fallbackImage: string,
+): {
+  id: string
+  name: string
+  brand: string
+  score: number
+  grade: 'A' | 'B' | 'C' | 'D'
+  retailer: 'Amazon' | 'Flipkart' | 'Blinkit'
+  price: string
+  image: string
+  servingSize: string
+  perServing: {
+    calories: number
+    protein: number
+    carbs: number
+    sugar: number
+    addedSugar: number
+    fat: number
+    satFat: number
+    fiber: number
+    sodiumMg: number
+  }
+  per100g: {
+    calories: number
+    protein: number
+    carbs: number
+    sugar: number
+    addedSugar: number
+    fat: number
+    satFat: number
+    fiber: number
+    sodiumMg: number
+  }
+  scoreDrivers: Array<{
+    label: string
+    impact: string
+    percent: number
+    tone: 'sage' | 'sand' | 'clay'
+  }>
+  ingredients: Array<{
+    name: string
+    note: string
+    status: 'good' | 'moderate' | 'watch'
+  }>
+} {
+  const calories = item.calories ?? 0
+  const protein = item.proteinG ?? 0
+  const carbs = item.carbsG ?? 0
+  const sugar = item.sugarG ?? 0
+  const fat = item.fatG ?? 0
+  const satFat = item.saturatedFatG ?? Math.round(fat * 0.25 * 10) / 10
+  const fiber = item.fiberG ?? 0
+  const sodiumMg = item.sodiumMg ?? 0
+
+  let score = item.score ?? 72
+  if (item.score === undefined) {
+    if (protein >= 10) score += 10
+    if (fiber >= 4) score += 10
+    if (sugar > 10) score -= Math.min(25, Math.round((sugar - 10) * 1.4))
+    if (satFat > 4) score -= Math.min(15, Math.round((satFat - 4) * 2))
+    if (sodiumMg > 350) score -= Math.min(20, Math.round((sodiumMg - 350) / 30))
+    score = Math.max(20, Math.min(98, score))
+  }
+
+  const grade: 'A' | 'B' | 'C' | 'D' =
+    item.grade === 'A' || item.grade === 'B' || item.grade === 'C' || item.grade === 'D'
+      ? item.grade
+      : score >= 80
+        ? 'A'
+        : score >= 65
+          ? 'B'
+          : score >= 50
+            ? 'C'
+            : 'D'
+
+  const slug = (item.barcode || item.name)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '')
+
+  const metrics = {
+    calories,
+    protein,
+    carbs,
+    sugar,
+    addedSugar: Math.round(sugar * 0.6 * 10) / 10,
+    fat,
+    satFat,
+    fiber,
+    sodiumMg,
+  }
+
+  return {
+    id: `dataset-${slug}`,
+    name: item.name,
+    brand: `${item.brand} (${item.source === 'usda-fdc' ? 'USDA FDC' : 'Open Food Facts'})`,
+    score,
+    grade,
+    retailer: 'Blinkit',
+    price: 'Verified Dataset',
+    image: item.imageUrl || fallbackImage,
+    servingSize: item.servingSize || '100 g',
+    perServing: metrics,
+    per100g: metrics,
+    scoreDrivers: [
+      {
+        label: 'Protein & Fibre',
+        impact: protein >= 8 || fiber >= 3 ? '+Positive' : 'Moderate',
+        percent: Math.min(95, Math.round((protein * 4 + fiber * 6))),
+        tone: protein >= 8 || fiber >= 3 ? 'sage' : 'sand',
+      },
+      {
+        label: 'Total Sugar',
+        impact: sugar > 12 ? '-High sugar' : sugar > 5 ? 'Moderate' : 'Low sugar',
+        percent: Math.min(95, Math.round(sugar * 4)),
+        tone: sugar > 12 ? 'clay' : sugar > 5 ? 'sand' : 'sage',
+      },
+      {
+        label: 'Sodium',
+        impact: sodiumMg > 400 ? '-High sodium' : 'Balanced',
+        percent: Math.min(95, Math.round(sodiumMg / 8)),
+        tone: sodiumMg > 400 ? 'clay' : 'sage',
+      },
+    ],
+    ingredients: [
+      {
+        name: `Dataset Source: ${item.source === 'usda-fdc' ? 'USDA FoodData Central' : 'Open Food Facts'}`,
+        note: `Barcode / ID: ${item.barcode || 'N/A'} · Serving: ${item.servingSize}`,
+        status: 'good',
+      },
+    ],
+  }
 }
 
 export async function searchIndianFoods(
@@ -410,7 +567,8 @@ export async function searchIndianFoods(
 export function speakInLanguage(text: string, lang: VoiceLang): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
   window.speechSynthesis.cancel()
-  const utter = new SpeechSynthesisUtterance(text)
+  const cleanText = sanitizePlainText(text)
+  const utter = new SpeechSynthesisUtterance(cleanText)
   const targetLocale =
     lang === 'hi' ? 'hi-IN' : lang === 'kn' ? 'kn-IN' : 'en-IN'
   utter.lang = targetLocale

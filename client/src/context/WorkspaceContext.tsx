@@ -387,10 +387,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const addProductScan = useCallback((scan: ProductScanItem) => {
-    setState((prev) => ({
-      ...prev,
-      productScans: [scan, ...prev.productScans],
-    }))
+    setState((prev) => {
+      if (prev.productScans.some((p) => p.id === scan.id)) {
+        return prev
+      }
+      return {
+        ...prev,
+        productScans: [scan, ...prev.productScans],
+      }
+    })
   }, [])
 
   const addLabReport = useCallback((report: LabReportRecord) => {
